@@ -1,0 +1,40 @@
+# Discovery Note
+
+## Users and stakeholders
+
+- **Customers:** resolve failed deliveries in English, Hindi, Hinglish or Tamil.
+- **Operations agents:** monitor conversations, take control and close cases.
+- **Brand managers:** configure permitted actions and customer tone.
+- **Logistics / TMS teams:** receive state updates and preserve shipment history.
+- **Competition evaluators:** verify exact API contracts and resulting TMS state.
+
+## Current workflow and business problem
+
+Approximately 18% of Cash-on-Delivery orders fail on the first delivery attempt. Current manual calls require an operator to identify the failure reason, contact the customer, collect a new slot or address, and update the TMS. This is slow and difficult to scale. Customer unreachable, wrong address, false order claims and refusals can become RTO, costing roughly ₹150–₹200 per shipment.
+
+## Success metrics
+
+- RTO rate as a percentage of failed deliveries.
+- Re-attempt success rate.
+- Rescue percentage: rescued shipments divided by total NDR shipments.
+- Average resolution time.
+- Pending conversations.
+- Outcome accuracy against the evaluation harness.
+
+## Scope and non-scope
+
+**In scope:** four languages, intent collection, permitted delivery outcomes, TMS read/write integration, timeline, opt-out, human takeover and an operations dashboard.
+
+**Out of scope:** physical dispatch, refund authority, discounts, guaranteed delivery promises, unsupported payment processing and an external production WhatsApp provider unless separately integrated.
+
+## Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| TMS 500 or lost write response | Retries, idempotency keys and shipment-state verification |
+| Rate limiting | Local 30 RPM limiter and Retry-After support |
+| PII exposure | Masked logs/prompts and encrypted stored TMS keys |
+| Unsafe promises or changes | Deterministic permitted-action rules and brand configuration |
+| Customer opt-out | STOP detection and a persistent automation block |
+| Gemini outage | Deterministic fallback state machine |
+| Ambiguity or abuse | Clarifying prompts or polite conversation closure |
