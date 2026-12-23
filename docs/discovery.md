@@ -10,7 +10,14 @@
 
 ## Current workflow and business problem
 
-Approximately 18% of Cash-on-Delivery orders fail on the first delivery attempt. Current manual calls require an operator to identify the failure reason, contact the customer, collect a new slot or address, and update the TMS. This is slow and difficult to scale. Customer unreachable, wrong address, false order claims and refusals can become RTO, costing roughly ₹150–₹200 per shipment.
+For this discovery exercise, an approximately 18% COD first-attempt
+failure rate and an estimated ₹150–₹200 RTO cost per shipment are
+treated as working assumptions requiring validation against actual
+operational data.
+
+Current manual calls require an operator to identify the failure
+reason, contact the customer, collect a new slot or address, and
+update the TMS. This is slow and difficult to scale.
 
 ## Success metrics
 
