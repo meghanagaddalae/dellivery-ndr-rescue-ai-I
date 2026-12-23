@@ -1,13 +1,25 @@
 """Streamlit operations dashboard."""
 
+import os
+import sys
+from pathlib import Path
 from urllib.parse import quote
 
 import pandas as pd
 import streamlit as st
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
+
+try:
+    for key in ("OPERATIONS_API_KEY", "OPERATIONS_API_URL"):
+        if key in st.secrets:
+            os.environ[key] = str(st.secrets[key])
+except (FileNotFoundError, AttributeError):
+    pass
+
 from app.config import get_settings
 from app.frontend.operations_api import OperationsAPIClient, OperationsAPIError
-
 
 settings = get_settings()
 
