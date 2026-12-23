@@ -1,5 +1,14 @@
 # Dellivery NDR Rescue AI
 
+## Live Demo
+
+- Customer Chat: https://dellivery-ndr-rescue-ai-i-yl9rjcphdv9nzvt9378cwx.streamlit.app/
+- Operations Dashboard: https://dellivery-ndr-rescue-ai-i-lkkvafmntwmpjvq3ypzewa.streamlit.app/
+- Backend Health: https://dellivery-ndr-rescue-ai-i.onrender.com/health
+- GitHub Repository: https://github.com/meghanagaddalae/dellivery-ndr-rescue-ai-I
+
+---
+
 Production-style MVP for recovering failed deliveries through an AI-assisted WhatsApp-style conversation.
 
 ## Features
