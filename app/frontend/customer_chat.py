@@ -1,10 +1,16 @@
 """Standalone Streamlit customer WhatsApp-style recovery chat."""
 
+import sys
+from pathlib import Path
+
 import httpx
 import streamlit as st
 
-from app.frontend.backend_url import validate_backend_url
+# Make the repository root available for project imports.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
 
+from app.frontend.backend_url import validate_backend_url
 
 st.set_page_config(
     page_title="Delivery Recovery",
