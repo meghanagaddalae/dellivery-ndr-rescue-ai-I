@@ -14,7 +14,7 @@ Production-style MVP for recovering failed deliveries through an AI-assisted Wha
 ## Features
 
 - FastAPI evaluation and operations APIs.
-- SQLAlchemy SQLite persistence.
+- SQLAlchemy persistence (SQLite locally; PostgreSQL through Supabase in production).
 - Official Dellivery TMS sandbox client.
 - Retry, rate-limit, pagination and idempotency handling.
 - English, Hindi, Hinglish and Tamil conversation flows.
@@ -101,7 +101,7 @@ Run commands from the project root. Do not enable reload in production.
 |---|---|
 | `APP_SECRET_KEY` | Encrypt locally retained TMS keys |
 | `APP_ENV` | Runtime environment label |
-| `DATABASE_URL` | SQLAlchemy SQLite/database URL |
+| `DATABASE_URL` | SQLAlchemy database URL (SQLite locally; PostgreSQL in production) |
 | `EVAL_API_ENABLED` | Enable mandatory evaluator endpoints |
 | `OPERATIONS_API_KEY` | Required shared key for operations API and dashboard |
 | `OPERATIONS_API_URL` | Operations API base URL used by the dashboard |
