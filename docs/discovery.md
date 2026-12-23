@@ -14,12 +14,14 @@ Approximately 18% of Cash-on-Delivery orders fail on the first delivery attempt.
 
 ## Success metrics
 
-- RTO rate as a percentage of failed deliveries.
-- Re-attempt success rate.
-- Rescue percentage: rescued shipments divided by total NDR shipments.
-- Average resolution time.
-- Pending conversations.
-- Outcome accuracy against the evaluation harness.
+- **RTO rate:** RTO-confirmed shipments divided by total NDR shipments, expressed as a percentage.
+- **Re-attempt success rate:** Successfully delivered reattempts divided by all reattempts scheduled.
+- **Rescue percentage:** Rescued shipments divided by total NDR shipments.
+- **Average resolution time:** Average time between conversation initiation and resolution.
+- **Pending conversations:** Number of NDR conversations awaiting customer or operator action.
+- **Outcome accuracy:** Correctly identified and executed outcomes divided by evaluated conversations.
+
+These metrics will be monitored during the pilot. Baselines and improvement targets should be established using actual operational data.
 
 ## Scope and non-scope
 
