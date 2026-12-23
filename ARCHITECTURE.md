@@ -21,7 +21,7 @@ Outcome Processing
 Idempotent TMS Write-back
       |
       v
-SQLite + Streamlit Operations Console
+PostgreSQL (Production) / SQLite (Local) + Streamlit Operations Console
 ```
 
 ## Data model
@@ -71,4 +71,4 @@ The local database stores operation key, scope, payload and status. The TMS writ
 
 ## Engineering trade-offs
 
-SQLite provides simple deployment and local evaluation. A durable volume is required for public persistence. The deterministic fallback favors reliability over stylistic variety. Gemini is optional; TMS write operations remain guarded by the state machine.
+SQLite keeps local development and testing simple, while PostgreSQL provides persistent production database storage through Supabase. The free Render service may sleep during inactivity, so the first request can experience cold-start latency. The deterministic fallback prioritizes reliable state transitions over stylistic variety. Gemini is optional; TMS write operations remain guarded by the deterministic state machine.
