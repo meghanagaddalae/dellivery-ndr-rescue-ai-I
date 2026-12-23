@@ -1,17 +1,28 @@
 """Operations metrics."""
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.auth import require_operations_api_key
 from app.database import get_db
 from app.models.conversation import Conversation
 from app.models.shipment import Shipment
 
 
-router = APIRouter(prefix="/api/operations", tags=["operations"])
+RESCUED_SHIPMENT_STATUSES = frozenset({
+    "reattempt_scheduled",
+    "address_updated",
+    "prepaid",
+    "prepaid_pending",
+})
+
+
+router = APIRouter(
+    prefix="/api/operations",
+    tags=["operations"],
+    dependencies=[Depends(require_operations_api_key)],
+)
 
 
 @router.get("/metrics")
@@ -29,11 +40,7 @@ def get_metrics(db: Session = Depends(get_db)) -> dict:
     )
     rescued = sum(
         1 for shipment in shipments
-        if shipment.current_status in {
-            "reattempt_scheduled",
-            "address_updated",
-            "prepaid",
-        }
+        if shipment.current_status in RESCUED_SHIPMENT_STATUSES
     )
     pending = sum(
         1 for conversation in conversations

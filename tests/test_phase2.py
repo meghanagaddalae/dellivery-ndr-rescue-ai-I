@@ -26,6 +26,7 @@ EXPECTED_TABLES = {
     "idempotency_records",
     "customer_optouts",
     "human_takeovers",
+    "reminder_scheduler_leases",
 }
 
 

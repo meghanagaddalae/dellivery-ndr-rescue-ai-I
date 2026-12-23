@@ -5,10 +5,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.config import get_settings
-from app.database import init_db
+from app.database import SessionLocal, init_db
 from app.api import eval as eval_routes
 from app.api import metrics as metrics_routes
 from app.api import operations as operations_routes
+from app.services.reminder_scheduler import ReminderScheduler
+from app.services.reminder_service import InternalReminderDispatcher
 
 
 settings = get_settings()
@@ -19,7 +21,22 @@ async def lifespan(application: FastAPI):
     """Initialize application resources during startup."""
 
     init_db()
-    yield
+    dispatcher = InternalReminderDispatcher(
+        SessionLocal,
+        delay_seconds=settings.reminder_delay_seconds,
+    )
+    scheduler = ReminderScheduler(
+        SessionLocal,
+        dispatcher,
+        poll_interval_seconds=settings.reminder_poll_interval_seconds,
+    )
+    if settings.reminder_delay_seconds > 0:
+        await scheduler.start()
+    application.state.reminder_scheduler = scheduler
+    try:
+        yield
+    finally:
+        await scheduler.stop()
 
 
 app = FastAPI(

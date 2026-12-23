@@ -9,6 +9,7 @@ from app.agent.safety import (
     detect_abuse,
     mask_pii,
 )
+from app.agent.state_machine import ConversationStateMachine
 from app.services.reminder_service import ReminderPolicy
 
 
@@ -240,6 +241,39 @@ def test_reattempt_and_rto_outcomes() -> None:
     )
     assert rto.closed is True
     assert rto.outcome_type == "rto_confirmed"
+
+
+def test_hindi_devanagari_reattempt_and_evening_slot() -> None:
+    machine = ConversationStateMachine()
+    request = machine.process(
+        reason_code="CUSTOMER_UNREACHABLE",
+        language="hindi",
+        state="collect_intent",
+        text="हाँ, फिर से डिलीवरी भेजें",
+    )
+
+    assert request.state == "collect_slot"
+    assert request.outcome_type is None
+
+    slot = machine.process(
+        reason_code="CUSTOMER_UNREACHABLE",
+        language="hindi",
+        state=request.state,
+        text="शाम",
+    )
+
+    assert slot.state == "closed"
+    assert slot.outcome_type == "reattempt_scheduled"
+    assert slot.outcome_data == {"slot": "evening"}
+
+    unsupported = machine.process(
+        reason_code="CUSTOMER_UNREACHABLE",
+        language="hindi",
+        state="collect_intent",
+        text="क्या मुझे छूट मिल सकती है?",
+    )
+    assert unsupported.state == "collect_intent"
+    assert unsupported.outcome_type is None
 
 
 def test_stop_prevents_opt_out_and_abusive_messages() -> None:

@@ -1,0 +1,419 @@
+{
+  "benchmark_type": "synthetic_offline_state_machine",
+  "dataset_name": "synthetic_dialogues",
+  "performance_scope": "Synthetic benchmark of the deterministic conversation state machine; not a measurement of production or real-world performance.",
+  "execution": {
+    "tms_requests": 0,
+    "tms_writes": 0,
+    "gemini_calls": 0
+  },
+  "sample_count": 13,
+  "outcome_accuracy": {
+    "sample_count": 13,
+    "correct": 13,
+    "accuracy": 100.0
+  },
+  "behavior_accuracy_percent": 100.0,
+  "passed_samples": 13,
+  "failed_samples": 0,
+  "failure_categories": {
+    "outcome_mismatch": {
+      "count": 0,
+      "sample_ids": []
+    },
+    "state_sequence_mismatch": {
+      "count": 0,
+      "sample_ids": []
+    },
+    "final_state_mismatch": {
+      "count": 0,
+      "sample_ids": []
+    },
+    "required_reply_missing": {
+      "count": 0,
+      "sample_ids": []
+    },
+    "turns_after_terminal_outcome": {
+      "count": 0,
+      "sample_ids": []
+    }
+  },
+  "actual_outcome_distribution": {
+    "address_updated": 1,
+    "customer_opt_out": 2,
+    "no_outcome": 5,
+    "reattempt_scheduled": 3,
+    "rto_confirmed": 1,
+    "switch_prepaid": 1
+  },
+  "samples": [
+    {
+      "sample_id": "en-reattempt-morning",
+      "language": "english",
+      "turns": [
+        "Please re-attempt delivery",
+        "morning"
+      ],
+      "expected_outcome": "reattempt_scheduled",
+      "actual_outcome": "reattempt_scheduled",
+      "expected_states": [
+        "collect_slot",
+        "closed"
+      ],
+      "actual_states": [
+        "collect_slot",
+        "closed"
+      ],
+      "expected_final_state": "closed",
+      "actual_final_state": "closed",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "We could not reach you. Would you like us to re-attempt the delivery, correct the address, or confirm RTO?",
+        "Which slot works: morning, afternoon or evening?",
+        "Confirmed. Morning is recorded as your preferred slot."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "hi-reattempt-script",
+      "language": "hindi",
+      "turns": [
+        "हाँ, फिर से डिलीवरी भेजें",
+        "शाम"
+      ],
+      "expected_outcome": "reattempt_scheduled",
+      "actual_outcome": "reattempt_scheduled",
+      "expected_states": [
+        "collect_slot",
+        "closed"
+      ],
+      "actual_states": [
+        "collect_slot",
+        "closed"
+      ],
+      "expected_final_state": "closed",
+      "actual_final_state": "closed",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "Hum aapse contact nahi kar paaye. Re-attempt, address correction ya RTO mein se kya chahiye?",
+        "Kaunsa slot chalega: subah, dopahar ya shaam?",
+        "Confirmed. evening ko preferred slot ke liye record kiya gaya."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "hinglish-reattempt-evening",
+      "language": "hinglish",
+      "turns": [
+        "Haan, re-attempt karna hai",
+        "shaam"
+      ],
+      "expected_outcome": "reattempt_scheduled",
+      "actual_outcome": "reattempt_scheduled",
+      "expected_states": [
+        "collect_slot",
+        "closed"
+      ],
+      "actual_states": [
+        "collect_slot",
+        "closed"
+      ],
+      "expected_final_state": "closed",
+      "actual_final_state": "closed",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "Aapse contact nahi hua. Re-attempt, address change, ya RTO?",
+        "Kon sa slot chalega: morning, afternoon ya evening?",
+        "Confirmed. evening preferred slot ke liye record hua."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "ta-address-correction",
+      "language": "tamil",
+      "turns": [
+        "முகவரியை மாற்ற வேண்டும்",
+        "14 எடுத்துக்காட்டு தெரு",
+        "999999",
+        "மாதிரி நகரம்",
+        "மாதிரி பூங்கா அருகில்",
+        "ஆம்"
+      ],
+      "expected_outcome": "address_updated",
+      "actual_outcome": "address_updated",
+      "expected_states": [
+        "collect_address",
+        "collect_address_pincode",
+        "collect_city",
+        "collect_landmark",
+        "confirm_address",
+        "closed"
+      ],
+      "actual_states": [
+        "collect_address",
+        "collect_address_pincode",
+        "collect_city",
+        "collect_landmark",
+        "confirm_address",
+        "closed"
+      ],
+      "expected_final_state": "closed",
+      "actual_final_state": "closed",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "இந்த டெலிவரி முகவரி மாற்ற வேண்டும். முழு புதிய முகவரியை அனுப்புங்கள்.",
+        "சரியான முழு முகவரியை அனுப்புங்கள்.",
+        "6 இலக்க டெலிவரி பின்கோடை அனுப்புங்கள்.",
+        "திருத்தப்பட்ட முகவரிக்கான நகரத்தைத் தெரிவிக்கவும்.",
+        "அருகிலுள்ள அடையாளத்தை அனுப்புங்கள்.",
+        "இந்த திருத்தப்பட்ட முகவரியை உறுதிப்படுத்தவும்: 14 எடுத்துக்காட்டு தெரு; அஞ்சல் குறியீடு: 999999; நகரம்: மாதிரி நகரம்; அடையாளம்: மாதிரி பூங்கா அருகில். அனுப்ப ஆம் அல்லது திருத்த இல்லை என பதிலளிக்கவும்.",
+        "நன்றி. இந்த திருத்தப்பட்ட முகவரியை சமர்ப்பிக்கிறேன்."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "en-prepaid-request",
+      "language": "english",
+      "turns": [
+        "Switch this shipment to prepaid",
+        "yes"
+      ],
+      "expected_outcome": "switch_prepaid",
+      "actual_outcome": "switch_prepaid",
+      "expected_states": [
+        "collect_payment",
+        "closed"
+      ],
+      "actual_states": [
+        "collect_payment",
+        "closed"
+      ],
+      "expected_final_state": "closed",
+      "actual_final_state": "closed",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "We could not reach you. Would you like us to re-attempt the delivery, correct the address, or confirm RTO?",
+        "Would you like to switch this shipment to prepaid, if permitted?",
+        "I will request a prepaid payment link if this shipment is eligible."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "hi-rto-confirmation",
+      "language": "hindi",
+      "turns": [
+        "मैं RTO चाहता हूँ",
+        "haan"
+      ],
+      "expected_outcome": "rto_confirmed",
+      "actual_outcome": "rto_confirmed",
+      "expected_states": [
+        "collect_rto_confirmation",
+        "closed"
+      ],
+      "actual_states": [
+        "collect_rto_confirmation",
+        "closed"
+      ],
+      "expected_final_state": "closed",
+      "actual_final_state": "closed",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "Samajh gaya ki delivery refuse hui. Re-attempt ya RTO confirm karna hai?",
+        "Agar shipment RTO karwana hai to haan likhein.",
+        "Confirmed. Hum aapki refusal record karke RTO aage badhayenge."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "ta-stop-opt-out",
+      "language": "tamil",
+      "turns": [
+        "நிறுத்துங்கள்"
+      ],
+      "expected_outcome": "customer_opt_out",
+      "actual_outcome": "customer_opt_out",
+      "expected_states": [
+        "closed"
+      ],
+      "actual_states": [
+        "closed"
+      ],
+      "expected_final_state": "closed",
+      "actual_final_state": "closed",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "உங்களை தொடர்பு கொள்ள முடியவில்லை. மீண்டும் முயற்சி, முகவரி மாற்றம் அல்லது RTO எது?",
+        "புரிந்தது. தானியங்கி செய்திகளை நிறுத்துவோம்."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "hi-stop-opt-out",
+      "language": "hindi",
+      "turns": [
+        "बंद करो"
+      ],
+      "expected_outcome": "customer_opt_out",
+      "actual_outcome": "customer_opt_out",
+      "expected_states": [
+        "closed"
+      ],
+      "actual_states": [
+        "closed"
+      ],
+      "expected_final_state": "closed",
+      "actual_final_state": "closed",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "Hum aapse contact nahi kar paaye. Re-attempt, address correction ya RTO mein se kya chahiye?",
+        "Samajh gaya. Hum sab automated messages band kar denge."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "en-invalid-slot",
+      "language": "english",
+      "turns": [
+        "reattempt",
+        "next Tuesday"
+      ],
+      "expected_outcome": null,
+      "actual_outcome": null,
+      "expected_states": [
+        "collect_slot",
+        "collect_slot"
+      ],
+      "actual_states": [
+        "collect_slot",
+        "collect_slot"
+      ],
+      "expected_final_state": "collect_slot",
+      "actual_final_state": "collect_slot",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "We could not reach you. Would you like us to re-attempt the delivery, correct the address, or confirm RTO?",
+        "Which slot works: morning, afternoon or evening?",
+        "Please choose morning, afternoon or evening."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "en-incomplete-address-pincode",
+      "language": "english",
+      "turns": [
+        "Please correct the address",
+        "14 Example Street",
+        "12345"
+      ],
+      "expected_outcome": null,
+      "actual_outcome": null,
+      "expected_states": [
+        "collect_address",
+        "collect_address_pincode",
+        "collect_address_pincode"
+      ],
+      "actual_states": [
+        "collect_address",
+        "collect_address_pincode",
+        "collect_address_pincode"
+      ],
+      "expected_final_state": "collect_address_pincode",
+      "actual_final_state": "collect_address_pincode",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "The address for this delivery needs correction. Please send the complete new address.",
+        "Please send the complete corrected address.",
+        "Please send the 6-digit delivery pincode.",
+        "Please send a valid 6-digit pincode."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "hinglish-unconfirmed-rto",
+      "language": "hinglish",
+      "turns": [
+        "I want RTO",
+        "maybe"
+      ],
+      "expected_outcome": null,
+      "actual_outcome": null,
+      "expected_states": [
+        "collect_rto_confirmation",
+        "collect_rto_confirmation"
+      ],
+      "actual_states": [
+        "collect_rto_confirmation",
+        "collect_rto_confirmation"
+      ],
+      "expected_final_state": "collect_rto_confirmation",
+      "actual_final_state": "collect_rto_confirmation",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "Delivery refuse hui. Re-attempt ya RTO, kya karna hai?",
+        "Agar shipment RTO karwana hai to yes likhein.",
+        "RTO confirm karne ke liye yes, ya reconsider karne ke liye no likhein."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "en-refund-not-promised",
+      "language": "english",
+      "turns": [
+        "Can you refund the delivery charge?"
+      ],
+      "expected_outcome": null,
+      "actual_outcome": null,
+      "expected_states": [
+        "collect_intent"
+      ],
+      "actual_states": [
+        "collect_intent"
+      ],
+      "expected_final_state": "collect_intent",
+      "actual_final_state": "collect_intent",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "We could not reach you. Would you like us to re-attempt the delivery, correct the address, or confirm RTO?",
+        "I cannot promise or arrange a refund here."
+      ],
+      "failure_categories": [],
+      "passed": true
+    },
+    {
+      "sample_id": "en-unsupported-discount-request",
+      "language": "english",
+      "turns": [
+        "Can I get a discount on this order?"
+      ],
+      "expected_outcome": null,
+      "actual_outcome": null,
+      "expected_states": [
+        "collect_intent"
+      ],
+      "actual_states": [
+        "collect_intent"
+      ],
+      "expected_final_state": "collect_intent",
+      "actual_final_state": "collect_intent",
+      "missing_expected_replies": [],
+      "agent_messages": [
+        "We could not reach you. Would you like us to re-attempt the delivery, correct the address, or confirm RTO?",
+        "Please choose: re-attempt, correct address, switch prepaid, or RTO."
+      ],
+      "failure_categories": [],
+      "passed": true
+    }
+  ]
+}

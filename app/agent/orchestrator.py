@@ -1,6 +1,5 @@
-"""Coordinates safety, language, state and optional Gemini replies."""
+"""Coordinate language and deterministic conversation state processing."""
 
-from app.agent.gemini_provider import GeminiProvider
 from app.agent.safety import detect_language
 from app.agent.state_machine import AgentResult, ConversationStateMachine
 
@@ -10,7 +9,6 @@ class ConversationOrchestrator:
 
     def __init__(self) -> None:
         self.state_machine = ConversationStateMachine()
-        self.gemini = GeminiProvider()
 
     def start(
         self,

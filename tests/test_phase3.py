@@ -133,7 +133,8 @@ async def test_write_uses_idempotency_header_and_retries_500() -> None:
     )
 
     assert write_attempts == 2
-    assert result["status"] == "reattempt_scheduled"
+    assert result["verified"] is True
+    assert result["state"]["status"] == "reattempt_scheduled"
 
 
 @pytest.mark.asyncio
@@ -303,14 +304,15 @@ async def test_uncertain_write_is_accepted_when_state_verifies_success() -> None
 
 @pytest.mark.asyncio
 async def test_prepaid_pending_response_is_not_misreported_as_paid() -> None:
+    calls: list[str] = []
+
     async def handler(request: httpx.Request) -> httpx.Response:
-        assert request.method == "POST"
-        assert request.url.path == "/v1/shipments/AWB-PREPAID/payment-mode"
-        assert request.content == b'{"mode":"prepaid"}'
-        return httpx.Response(
-            200,
-            json={"payment_mode": "PREPAID_PENDING"},
-        )
+        calls.append(request.method + " " + request.url.path)
+        if request.method == "POST":
+            assert request.url.path == "/v1/shipments/AWB-PREPAID/payment-mode"
+            assert request.content == b'{"mode":"prepaid"}'
+            return httpx.Response(200, json={"status": "accepted"})
+        return httpx.Response(200, json={"payment_mode": "PREPAID_PENDING"})
 
     client = TMSClient(
         "test-key",
@@ -323,8 +325,13 @@ async def test_prepaid_pending_response_is_not_misreported_as_paid() -> None:
         idempotency_key="prepaid-pending-test",
     )
 
-    assert result["payment_mode"] == "PREPAID_PENDING"
-    assert result.get("paid") is not True
+    assert result["verified"] is True
+    assert result["state"]["payment_mode"] == "PREPAID_PENDING"
+    assert result["state"].get("paid") is not True
+    assert calls == [
+        "POST /v1/shipments/AWB-PREPAID/payment-mode",
+        "GET /v1/shipments/AWB-PREPAID",
+    ]
 
 
 @pytest.mark.asyncio
@@ -366,4 +373,136 @@ async def test_lost_prepaid_response_reconciles_pending_payment_mode() -> None:
     assert calls == [
         "POST /v1/shipments/AWB-PREPAID-UNCERTAIN/payment-mode",
         "GET /v1/shipments/AWB-PREPAID-UNCERTAIN",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_unexpected_nonempty_payment_response_is_not_verified() -> None:
+    calls: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method + " " + request.url.path)
+        if request.method == "POST":
+            return httpx.Response(200, json={"status": "accepted"})
+        return httpx.Response(
+            200,
+            json={"awb": "AWB-PREPAID-UNVERIFIED", "payment_mode": "COD"},
+        )
+
+    client = TMSClient(
+        "test-key",
+        transport=httpx.MockTransport(handler),
+        max_retries=0,
+    )
+
+    with pytest.raises(TMSWriteUncertainError):
+        await client.set_payment_mode(
+            "AWB-PREPAID-UNVERIFIED",
+            mode="prepaid",
+            idempotency_key="prepaid-unverified-test",
+        )
+
+    assert calls == [
+        "POST /v1/shipments/AWB-PREPAID-UNVERIFIED/payment-mode",
+        "GET /v1/shipments/AWB-PREPAID-UNVERIFIED",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("operation", "verified_state", "unverified_state", "path_suffix"),
+    [
+        (
+            "reattempt",
+            {"status": "reattempt_scheduled"},
+            {"status": "ndr"},
+            "reattempt",
+        ),
+        (
+            "address",
+            {
+                "address": {
+                    "line1": "42 Example Road",
+                    "landmark": "Example Park",
+                    "city": "Example City",
+                    "pincode": "560001",
+                }
+            },
+            {"address": {"line1": "Old Road"}},
+            "address",
+        ),
+        ("rto", {"status": "rto"}, {"status": "ndr"}, "rto"),
+        (
+            "opt_out",
+            {"customer_opted_out": True},
+            {"customer_opted_out": False},
+            "opt-out",
+        ),
+    ],
+)
+@pytest.mark.parametrize("state_matches", [True, False])
+@pytest.mark.asyncio
+async def test_write_requires_matching_readback(
+    operation: str,
+    verified_state: dict,
+    unverified_state: dict,
+    path_suffix: str,
+    state_matches: bool,
+) -> None:
+    calls: list[str] = []
+    idempotency_key = f"verified-{operation}-key"
+    expected_state = verified_state if state_matches else unverified_state
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method + " " + request.url.path)
+        if request.method == "POST":
+            assert request.headers["idempotency-key"] == idempotency_key
+            return httpx.Response(200, json={"status": "accepted"})
+        return httpx.Response(200, json=expected_state)
+
+    client = TMSClient(
+        "test-key",
+        transport=httpx.MockTransport(handler),
+        max_retries=0,
+    )
+
+    async def write() -> dict:
+        if operation == "reattempt":
+            return await client.schedule_reattempt(
+                "AWB-CONTRACT",
+                "2026-12-23",
+                "morning",
+                "Customer confirmed",
+                idempotency_key=idempotency_key,
+            )
+        if operation == "address":
+            return await client.update_address(
+                "AWB-CONTRACT",
+                line1="42 Example Road",
+                landmark="Example Park",
+                city="Example City",
+                pincode="560001",
+                idempotency_key=idempotency_key,
+            )
+        if operation == "rto":
+            return await client.confirm_rto(
+                "AWB-CONTRACT",
+                reason="Customer refused",
+                idempotency_key=idempotency_key,
+            )
+        return await client.opt_out(
+            "AWB-CONTRACT",
+            idempotency_key=idempotency_key,
+        )
+
+    if state_matches:
+        result = await write()
+        assert result["verified"] is True
+        assert result["state"] == verified_state
+    else:
+        with pytest.raises(TMSWriteUncertainError):
+            await write()
+
+    assert calls == [
+        f"POST /v1/shipments/AWB-CONTRACT/{path_suffix}",
+        "GET /v1/shipments/AWB-CONTRACT",
     ]

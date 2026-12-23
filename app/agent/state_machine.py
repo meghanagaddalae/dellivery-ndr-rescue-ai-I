@@ -234,7 +234,18 @@ class ConversationStateMachine:
                 language=language,
             )
 
-        if any(word in normalized_lower for word in ("yes", "re-attempt", "reattempt", "delivery", "haan", "available")):
+        if any(word in normalized_lower for word in (
+            "yes",
+            "re-attempt",
+            "reattempt",
+            "delivery",
+            "haan",
+            "available",
+            "फिर से डिलीवरी",
+            "दोबारा डिलीवरी",
+            "फिर से भेजें",
+            "दोबारा भेजें",
+        )):
             return AgentResult(
                 messages=[self._localized(
                     language,
@@ -279,11 +290,29 @@ class ConversationStateMachine:
         original: str,
     ) -> AgentResult:
         slot = None
-        if any(word in normalized_lower for word in ("morning", "subah", "savere", "காலை")):
+        if any(word in normalized_lower for word in (
+            "morning",
+            "subah",
+            "savere",
+            "सुबह",
+            "காலை",
+        )):
             slot = "morning"
-        elif any(word in normalized_lower for word in ("afternoon", "dopahar", "मध्य", "மதியம்")):
+        elif any(word in normalized_lower for word in (
+            "afternoon",
+            "dopahar",
+            "मध्य",
+            "दोपहर",
+            "மதியம்",
+        )):
             slot = "afternoon"
-        elif any(word in normalized_lower for word in ("evening", "shaam", "saanjh", "மாலை")):
+        elif any(word in normalized_lower for word in (
+            "evening",
+            "shaam",
+            "saanjh",
+            "शाम",
+            "மாலை",
+        )):
             slot = "evening"
 
         if slot is None:

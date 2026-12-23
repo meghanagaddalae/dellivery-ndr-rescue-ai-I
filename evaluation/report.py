@@ -19,3 +19,18 @@ def write_report(
         encoding="utf-8",
     )
     return target
+
+
+def write_benchmark_report(
+    report: dict,
+    output_path: str | Path,
+) -> Path:
+    """Write a complete offline benchmark report as UTF-8 JSON."""
+
+    target = Path(output_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return target

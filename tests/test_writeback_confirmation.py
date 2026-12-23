@@ -1,6 +1,9 @@
 """Conversation persistence tests for verified TMS write-backs."""
 
+import asyncio
 import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -20,6 +23,63 @@ from app.models.safety import CustomerOptOut
 from app.models.shipment import Shipment
 from app.models.timeline import IdempotencyRecord, ShipmentTimeline
 from app.services.conversation_service import ConversationService
+from app.services.tms_writeback_service import (
+    TMSWritebackFailure,
+    TMSWritebackService,
+)
+
+
+@pytest.fixture(autouse=True)
+def approved_test_payment_host(monkeypatch):
+    monkeypatch.setattr(
+        conversation_service_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            payment_link_allowed_hosts=["payments.example.test"]
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://payments.example.test/pay/123",
+            "https://payments.example.test/pay/123",
+        ),
+        (
+            "https://PAYMENTS.EXAMPLE.TEST/pay/123",
+            "https://PAYMENTS.EXAMPLE.TEST/pay/123",
+        ),
+        ("http://payments.example.test/pay/123", None),
+        ("https://payments.example.test.evil.test/pay/123", None),
+        ("https://payments.example.test@evil.test/pay/123", None),
+        ("https://payments.example.test:444/pay/123", None),
+        ("https://payments.example.test:bad/pay/123", None),
+    ],
+)
+def test_payment_url_requires_https_and_exact_approved_host(
+    url: str,
+    expected: str | None,
+) -> None:
+    result = ConversationService._extract_payment_url(
+        {"event": "PAYMENT_LINK_SENT", "detail": url},
+        ["payments.example.test"],
+    )
+
+    assert result == expected
+
+
+def test_payment_url_fails_closed_without_approved_hosts() -> None:
+    result = ConversationService._extract_payment_url(
+        {
+            "event": "PAYMENT_LINK_SENT",
+            "detail": "https://payments.example.test/pay/123",
+        },
+        [],
+    )
+
+    assert result is None
 
 
 @pytest.fixture
@@ -59,9 +119,12 @@ class FakeTMS:
         self.read_count = 0
         self.opt_out_calls = 0
         self.before_write = None
+        self.get_shipment_hook = None
 
     async def get_shipment(self, awb):
         self.read_count += 1
+        if self.get_shipment_hook is not None:
+            await self.get_shipment_hook()
         return {"awb": awb, **self.shipment_state}
 
     async def get_pincode(self, pincode):
@@ -107,7 +170,7 @@ class FakeTMS:
             )
 
         self.shipment_state = {"status": "reattempt_scheduled"}
-        return {"status": "reattempt_scheduled"}
+        return {"verified": True, "state": self.shipment_state}
 
     async def opt_out(self, awb, *, idempotency_key=None):
         self.opt_out_calls += 1
@@ -115,7 +178,7 @@ class FakeTMS:
         if self.before_write is not None:
             self.before_write()
         self.shipment_state = {"status": "ndr", "opted_out": True}
-        return {"opted_out": True}
+        return {"verified": True, "state": self.shipment_state}
 
     async def set_payment_mode(
         self,
@@ -155,7 +218,7 @@ class FakeTMS:
                 "Write response was lost",
                 status_code=500,
             )
-        return payload
+        return {"verified": True, "state": payload}
 
     async def update_address(
         self,
@@ -177,7 +240,15 @@ class FakeTMS:
                 "idempotency_key": idempotency_key,
             }
         )
-        return {"status": "address_updated"}
+        self.shipment_state = {
+            "address": {
+                "line1": line1,
+                "landmark": landmark,
+                "city": city,
+                "pincode": pincode,
+            }
+        }
+        return {"verified": True, "state": self.shipment_state}
 
 
 def _create_conversation(
@@ -188,6 +259,8 @@ def _create_conversation(
     state="collect_slot",
     human_takeover=False,
     state_data="{}",
+    status="in_progress",
+    resolved_at=None,
 ):
     with session_factory() as session:
         session.add(
@@ -201,16 +274,122 @@ def _create_conversation(
             Conversation(
                 id=conversation_id,
                 awb=awb,
-                status="in_progress",
+                status=status,
                 language="english",
                 reason_code="CUSTOMER_UNREACHABLE",
                 state=state,
                 state_data=state_data,
                 human_takeover=human_takeover,
+                resolved_at=resolved_at,
             )
         )
         session.commit()
     return conversation_id
+
+
+def _create_completed_prepaid_operation(
+    session_factory,
+    *,
+    conversation_id="prepaid-reconcile-test",
+    awb="AWB-PREPAID-RECOVER",
+    terminal=True,
+):
+    status = "resolved" if terminal else "pending"
+    state = "closed" if terminal else "writeback_pending"
+    conversation_id = _create_conversation(
+        session_factory,
+        conversation_id=conversation_id,
+        awb=awb,
+        state=state,
+        state_data='{"payment_mode":"prepaid"}',
+        status=status,
+        resolved_at=datetime.now(timezone.utc) if terminal else None,
+    )
+    with session_factory() as session:
+        writeback = TMSWritebackService(session, FakeTMS(), conversation_id)
+        operation_key, outcome_data = writeback.prepare(
+            awb,
+            "switch_prepaid",
+            {"payment_mode": "prepaid"},
+        )
+        conversation = session.get(Conversation, conversation_id)
+        shipment = session.get(Shipment, awb)
+        shipment.current_status = "prepaid"
+        if not terminal:
+            conversation.state_data = json.dumps(
+                {
+                    "pending_writebacks": [
+                        {
+                            "operation_key": operation_key,
+                            "outcome_type": "switch_prepaid",
+                            "outcome_data": outcome_data,
+                            "previous_state": "ndr",
+                            "final_state": "closed",
+                            "success_messages": [
+                                "I will request a prepaid payment link."
+                            ],
+                            "language": "english",
+                        }
+                    ]
+                },
+                sort_keys=True,
+            )
+        session.add(
+            IdempotencyRecord(
+                operation_key=operation_key,
+                scope="eval-tms-write",
+                awb=awb,
+                action_type="switch_prepaid",
+                status="completed",
+                request_payload=json.dumps(
+                    {
+                        "outcome_type": "switch_prepaid",
+                        "outcome_data": outcome_data,
+                        "previous_state": "ndr",
+                    },
+                    sort_keys=True,
+                ),
+                response_payload=json.dumps(
+                    {
+                        "verified": True,
+                        "tms_result": {
+                            "payment_mode": "PREPAID_PENDING",
+                        },
+                    },
+                    sort_keys=True,
+                ),
+            )
+        )
+        session.add(
+            ShipmentTimeline(
+                awb=awb,
+                event_type="tms_writeback",
+                previous_state="ndr",
+                new_state="prepaid",
+                action_taken="switch_prepaid",
+                conversation_id=conversation_id,
+                writeback_result='{"verified":true}',
+            )
+        )
+        session.add(
+            StructuredOutcome(
+                conversation_id=conversation_id,
+                awb=awb,
+                outcome_type="switch_prepaid",
+                payment_mode="prepaid",
+                confirmed=True,
+            )
+        )
+        session.add(
+            ConversationMessage(
+                conversation_id=conversation_id,
+                sender="agent",
+                text="Prepaid payment will be recorded only if permitted.",
+                masked_text="Prepaid payment will be recorded only if permitted.",
+            )
+        )
+        session.commit()
+    return conversation_id, operation_key
 
 
 def _install_tms(monkeypatch, fake_tms):
@@ -610,7 +789,7 @@ async def test_lost_response_reconciles_verified_write_without_repeating_it(
 
 
 @pytest.mark.asyncio
-async def test_safe_retry_reuses_the_same_key_after_state_check(
+async def test_uncertain_write_is_not_repeated_after_state_mismatch(
     session_factory,
     monkeypatch,
 ):
@@ -631,10 +810,13 @@ async def test_safe_retry_reuses_the_same_key_after_state_check(
             tms_api_key="test-key",
         )
 
-    assert len(fake_tms.write_keys) == 2
-    assert fake_tms.write_keys[0] == fake_tms.write_keys[1]
+    assert len(fake_tms.write_keys) == 1
     assert fake_tms.read_count == 1
-    assert _count(session_factory, ShipmentTimeline) == 1
+    assert _count(session_factory, ShipmentTimeline) == 0
+    assert _count(session_factory, StructuredOutcome) == 0
+    with session_factory() as session:
+        record = session.execute(select(IdempotencyRecord)).scalar_one()
+        assert record.status == "uncertain"
 
 
 @pytest.mark.asyncio
@@ -663,6 +845,40 @@ async def test_duplicate_processing_does_not_duplicate_write_or_timeline(
     assert len(fake_tms.write_keys) == 1
     assert _count(session_factory, ShipmentTimeline) == 1
     assert _count(session_factory, StructuredOutcome) == 1
+
+
+@pytest.mark.asyncio
+async def test_unverified_write_result_is_not_persisted_as_completed(
+    session_factory,
+) -> None:
+    conversation_id = _create_conversation(session_factory)
+
+    class UnverifiedTMS:
+        async def schedule_reattempt(self, *args, **kwargs):
+            return {"status": "accepted"}
+
+        async def get_shipment(self, awb):
+            return {"awb": awb, "status": "ndr"}
+
+    with session_factory() as session:
+        service = TMSWritebackService(
+            session,
+            UnverifiedTMS(),
+            conversation_id,
+        )
+        with pytest.raises(TMSWritebackFailure) as error:
+            await service.execute(
+                awb="AWB-WRITEBACK-1",
+                previous_state="ndr",
+                outcome_type="reattempt_scheduled",
+                outcome_data={"date": "2026-12-23", "slot": "evening"},
+            )
+
+        assert error.value.uncertain is True
+        record = session.execute(select(IdempotencyRecord)).scalar_one()
+        assert record.status == "uncertain"
+        assert _count(session_factory, ShipmentTimeline) == 0
+        assert _count(session_factory, StructuredOutcome) == 0
 
 
 @pytest.mark.asyncio
@@ -803,6 +1019,302 @@ async def test_missing_or_malformed_payment_url_stays_pending_and_deduplicated(
     assert len(fake_tms.payment_calls) == 1
     assert _count(session_factory, ShipmentTimeline) == 1
     assert _count(session_factory, StructuredOutcome) == 1
+
+
+@pytest.mark.asyncio
+async def test_terminal_completed_prepaid_operation_recovers_link_by_get_only(
+    session_factory,
+    monkeypatch,
+):
+    conversation_id, operation_key = _create_completed_prepaid_operation(
+        session_factory
+    )
+    payment_url = "https://payments.example.test/pay/recovered"
+    fake_tms = FakeTMS()
+    fake_tms.shipment_state = {
+        "payment_mode": "PREPAID_PENDING",
+        "timeline": [
+            {
+                "event_type": "PAYMENT_LINK_SENT",
+                "detail": payment_url,
+            }
+        ],
+    }
+    _install_tms(monkeypatch, fake_tms)
+
+    with session_factory() as session:
+        replies = await ConversationService(session).continue_conversation(
+            conversation_id=conversation_id,
+            text="Please send the payment link",
+            tms_api_key="test-key",
+        )
+
+    assert len(replies) == 1
+    assert payment_url in replies[0]
+    assert "not confirmed yet" in replies[0]
+    assert fake_tms.read_count == 1
+    assert fake_tms.write_keys == []
+    with session_factory() as session:
+        reminder = await ConversationService(session).continue_conversation(
+            conversation_id=conversation_id,
+            text="Is the payment complete?",
+            tms_api_key="test-key",
+        )
+    assert payment_url not in reminder[0]
+    assert "not been confirmed yet" in reminder[0]
+    assert fake_tms.read_count == 1
+    with session_factory() as session:
+        conversation = session.get(Conversation, conversation_id)
+        record = session.execute(select(IdempotencyRecord)).scalar_one()
+        texts = session.execute(
+            select(ConversationMessage.text).where(
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.sender == "agent",
+            )
+        ).scalars().all()
+        assert conversation.status == "pending"
+        assert conversation.state == "payment_pending"
+        assert conversation.resolved_at is None
+        assert json.loads(conversation.state_data)["payment_url"] == payment_url
+        assert record.operation_key == operation_key
+        assert record.status == "completed"
+        assert sum(payment_url in text for text in texts) == 1
+        assert _count(session_factory, ShipmentTimeline) == 1
+
+
+@pytest.mark.asyncio
+async def test_completed_pending_writeback_recovers_link_without_another_write(
+    session_factory,
+    monkeypatch,
+):
+    conversation_id, _ = _create_completed_prepaid_operation(
+        session_factory,
+        conversation_id="prepaid-reconcile-queued",
+        awb="AWB-PREPAID-QUEUED",
+        terminal=False,
+    )
+    payment_url = "https://payments.example.test/pay/queued"
+    fake_tms = FakeTMS()
+    fake_tms.shipment_state = {
+        "payment_mode": "PREPAID_PENDING",
+        "timeline": [
+            {
+                "event_type": "PAYMENT_LINK_SENT",
+                "detail": payment_url,
+            }
+        ],
+    }
+    _install_tms(monkeypatch, fake_tms)
+
+    with session_factory() as session:
+        replies = await ConversationService(session).continue_conversation(
+            conversation_id=conversation_id,
+            text="Please check",
+            tms_api_key="test-key",
+        )
+
+    assert len(replies) == 1
+    assert payment_url in replies[0]
+    assert fake_tms.read_count == 1
+    assert fake_tms.write_keys == []
+    with session_factory() as session:
+        conversation = session.get(Conversation, conversation_id)
+        assert conversation.state == "payment_pending"
+        assert conversation.status == "pending"
+        assert conversation.resolved_at is None
+        assert _count(session_factory, ShipmentTimeline) == 1
+
+
+@pytest.mark.asyncio
+async def test_terminal_unusable_link_restores_pending_without_sending_url(
+    session_factory,
+    monkeypatch,
+):
+    conversation_id, _ = _create_completed_prepaid_operation(
+        session_factory,
+        conversation_id="prepaid-reconcile-unusable",
+        awb="AWB-PREPAID-UNUSABLE",
+    )
+    fake_tms = FakeTMS()
+    fake_tms.shipment_state = {
+        "payment_mode": "PREPAID_PENDING",
+        "timeline": [
+            {
+                "event_type": "PAYMENT_LINK_SENT",
+                "detail": "javascript:alert('not-a-payment-link')",
+            }
+        ],
+    }
+    _install_tms(monkeypatch, fake_tms)
+
+    with session_factory() as session:
+        replies = await ConversationService(session).continue_conversation(
+            conversation_id=conversation_id,
+            text="Please send the link",
+            tms_api_key="test-key",
+        )
+
+    assert replies and "not available yet" in replies[0]
+    assert "javascript:" not in replies[0]
+    assert fake_tms.write_keys == []
+    with session_factory() as session:
+        conversation = session.get(Conversation, conversation_id)
+        assert conversation.status == "pending"
+        assert conversation.state == "payment_link_pending"
+        assert conversation.resolved_at is None
+        assert "payment_url" not in json.loads(conversation.state_data)
+        assert _count(session_factory, ConversationMessage, sender="agent") == 2
+        assert _count(session_factory, ShipmentTimeline) == 1
+
+
+@pytest.mark.asyncio
+async def test_terminal_recovery_does_not_resend_link_already_in_history(
+    session_factory,
+    monkeypatch,
+):
+    conversation_id, _ = _create_completed_prepaid_operation(
+        session_factory,
+        conversation_id="prepaid-reconcile-already-sent",
+        awb="AWB-PREPAID-ALREADY-SENT",
+    )
+    payment_url = "https://payments.example.test/pay/already-sent"
+    with session_factory() as session:
+        session.add(
+            ConversationMessage(
+                conversation_id=conversation_id,
+                sender="agent",
+                text=f"Payment link: {payment_url}",
+                masked_text="Payment link: [REDACTED]",
+            )
+        )
+        session.commit()
+
+    fake_tms = FakeTMS()
+    fake_tms.shipment_state = {
+        "payment_mode": "PREPAID_PENDING",
+        "timeline": [
+            {
+                "event_type": "PAYMENT_LINK_SENT",
+                "detail": payment_url,
+            }
+        ],
+    }
+    _install_tms(monkeypatch, fake_tms)
+
+    with session_factory() as session:
+        replies = await ConversationService(session).continue_conversation(
+            conversation_id=conversation_id,
+            text="Check the link",
+            tms_api_key="test-key",
+        )
+
+    assert replies == []
+    assert fake_tms.write_keys == []
+    with session_factory() as session:
+        texts = session.execute(
+            select(ConversationMessage.text).where(
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.sender == "agent",
+            )
+        ).scalars().all()
+        assert sum(payment_url in text for text in texts) == 1
+        conversation = session.get(Conversation, conversation_id)
+        assert conversation.status == "pending"
+        assert conversation.state == "payment_pending"
+
+
+@pytest.mark.asyncio
+async def test_terminal_stop_does_not_trigger_prepaid_link_recovery(
+    session_factory,
+    monkeypatch,
+):
+    conversation_id, _ = _create_completed_prepaid_operation(
+        session_factory,
+        conversation_id="prepaid-reconcile-stop",
+        awb="AWB-PREPAID-STOP",
+    )
+    fake_tms = FakeTMS()
+    fake_tms.shipment_state = {
+        "payment_mode": "PREPAID_PENDING",
+        "timeline": [
+            {
+                "event_type": "PAYMENT_LINK_SENT",
+                "detail": "https://payments.example.test/pay/stop",
+            }
+        ],
+    }
+    _install_tms(monkeypatch, fake_tms)
+
+    with session_factory() as session:
+        replies = await ConversationService(session).continue_conversation(
+            conversation_id=conversation_id,
+            text="STOP",
+            tms_api_key="test-key",
+        )
+
+    assert replies == ["This conversation is closed."]
+    assert fake_tms.read_count == 0
+    assert fake_tms.write_keys == []
+
+
+@pytest.mark.asyncio
+async def test_concurrent_terminal_recovery_sends_link_once(
+    session_factory,
+    monkeypatch,
+):
+    conversation_id, _ = _create_completed_prepaid_operation(
+        session_factory,
+        conversation_id="prepaid-reconcile-concurrent",
+        awb="AWB-PREPAID-CONCURRENT",
+    )
+    payment_url = "https://payments.example.test/pay/concurrent"
+    fake_tms = FakeTMS()
+    fake_tms.shipment_state = {
+        "payment_mode": "PREPAID_PENDING",
+        "timeline": [
+            {
+                "event_type": "PAYMENT_LINK_SENT",
+                "detail": payment_url,
+            }
+        ],
+    }
+    barrier = asyncio.Barrier(2)
+
+    async def wait_for_both_gets():
+        await barrier.wait()
+
+    fake_tms.get_shipment_hook = wait_for_both_gets
+    _install_tms(monkeypatch, fake_tms)
+
+    async def request_link():
+        with session_factory() as session:
+            return await ConversationService(session).continue_conversation(
+                conversation_id=conversation_id,
+                text="Please send the link",
+                tms_api_key="test-key",
+            )
+
+    results = await asyncio.gather(request_link(), request_link())
+
+    assert sum(
+        payment_url in reply
+        for replies in results
+        for reply in replies
+    ) == 1
+    assert fake_tms.read_count == 2
+    assert fake_tms.write_keys == []
+    with session_factory() as session:
+        messages = session.execute(
+            select(ConversationMessage.text).where(
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.sender == "agent",
+            )
+        ).scalars().all()
+        assert sum(payment_url in text for text in messages) == 1
+        conversation = session.get(Conversation, conversation_id)
+        assert conversation.status == "pending"
+        assert conversation.state == "payment_pending"
+        assert _count(session_factory, ShipmentTimeline) == 1
 
 
 @pytest.mark.asyncio

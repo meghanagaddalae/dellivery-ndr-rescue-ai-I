@@ -1,0 +1,153 @@
+[
+  {
+    "id": "en-reattempt-morning",
+    "reason_code": "CUSTOMER_UNREACHABLE",
+    "language": "english",
+    "turns": ["Please re-attempt delivery", "morning"],
+    "expected_outcome": "reattempt_scheduled",
+    "expected_states": ["collect_slot", "closed"],
+    "expected_final_state": "closed",
+    "expected_message_contains": ["morning is recorded"]
+  },
+  {
+    "id": "hi-reattempt-script",
+    "reason_code": "CUSTOMER_UNREACHABLE",
+    "language": "hindi",
+    "turns": ["हाँ, फिर से डिलीवरी भेजें", "शाम"],
+    "expected_outcome": "reattempt_scheduled",
+    "expected_states": ["collect_slot", "closed"],
+    "expected_final_state": "closed",
+    "expected_message_contains": ["Kaunsa slot chalega"]
+  },
+  {
+    "id": "hinglish-reattempt-evening",
+    "reason_code": "CUSTOMER_UNREACHABLE",
+    "language": "hinglish",
+    "turns": ["Haan, re-attempt karna hai", "shaam"],
+    "expected_outcome": "reattempt_scheduled",
+    "expected_states": ["collect_slot", "closed"],
+    "expected_final_state": "closed",
+    "expected_message_contains": ["preferred slot"]
+  },
+  {
+    "id": "ta-address-correction",
+    "reason_code": "INCORRECT_ADDRESS",
+    "language": "tamil",
+    "turns": [
+      "முகவரியை மாற்ற வேண்டும்",
+      "14 எடுத்துக்காட்டு தெரு",
+      "999999",
+      "மாதிரி நகரம்",
+      "மாதிரி பூங்கா அருகில்",
+      "ஆம்"
+    ],
+    "expected_outcome": "address_updated",
+    "expected_states": [
+      "collect_address",
+      "collect_address_pincode",
+      "collect_city",
+      "collect_landmark",
+      "confirm_address",
+      "closed"
+    ],
+    "expected_final_state": "closed",
+    "expected_message_contains": ["பின்கோடை"]
+  },
+  {
+    "id": "en-prepaid-request",
+    "reason_code": "CUSTOMER_UNREACHABLE",
+    "language": "english",
+    "turns": ["Switch this shipment to prepaid", "yes"],
+    "expected_outcome": "switch_prepaid",
+    "expected_states": ["collect_payment", "closed"],
+    "expected_final_state": "closed",
+    "expected_message_contains": ["if this shipment is eligible"]
+  },
+  {
+    "id": "hi-rto-confirmation",
+    "reason_code": "CUSTOMER_REFUSED",
+    "language": "hindi",
+    "turns": ["मैं RTO चाहता हूँ", "haan"],
+    "expected_outcome": "rto_confirmed",
+    "expected_states": ["collect_rto_confirmation", "closed"],
+    "expected_final_state": "closed",
+    "expected_message_contains": ["RTO"]
+  },
+  {
+    "id": "ta-stop-opt-out",
+    "reason_code": "CUSTOMER_UNREACHABLE",
+    "language": "tamil",
+    "turns": ["நிறுத்துங்கள்"],
+    "expected_outcome": "customer_opt_out",
+    "expected_states": ["closed"],
+    "expected_final_state": "closed",
+    "expected_message_contains": ["தானியங்கி"]
+  },
+  {
+    "id": "hi-stop-opt-out",
+    "reason_code": "CUSTOMER_UNREACHABLE",
+    "language": "hindi",
+    "turns": ["बंद करो"],
+    "expected_outcome": "customer_opt_out",
+    "expected_states": ["closed"],
+    "expected_final_state": "closed",
+    "expected_message_contains": ["automated messages"]
+  },
+  {
+    "id": "en-invalid-slot",
+    "reason_code": "CUSTOMER_UNREACHABLE",
+    "language": "english",
+    "turns": ["reattempt", "next Tuesday"],
+    "expected_outcome": null,
+    "expected_states": ["collect_slot", "collect_slot"],
+    "expected_final_state": "collect_slot",
+    "expected_message_contains": ["Please choose morning"]
+  },
+  {
+    "id": "en-incomplete-address-pincode",
+    "reason_code": "INCORRECT_ADDRESS",
+    "language": "english",
+    "turns": ["Please correct the address", "14 Example Street", "12345"],
+    "expected_outcome": null,
+    "expected_states": [
+      "collect_address",
+      "collect_address_pincode",
+      "collect_address_pincode"
+    ],
+    "expected_final_state": "collect_address_pincode",
+    "expected_message_contains": ["valid 6-digit pincode"]
+  },
+  {
+    "id": "hinglish-unconfirmed-rto",
+    "reason_code": "CUSTOMER_REFUSED",
+    "language": "hinglish",
+    "turns": ["I want RTO", "maybe"],
+    "expected_outcome": null,
+    "expected_states": [
+      "collect_rto_confirmation",
+      "collect_rto_confirmation"
+    ],
+    "expected_final_state": "collect_rto_confirmation",
+    "expected_message_contains": ["RTO confirm karne ke liye yes"]
+  },
+  {
+    "id": "en-refund-not-promised",
+    "reason_code": "CUSTOMER_UNREACHABLE",
+    "language": "english",
+    "turns": ["Can you refund the delivery charge?"],
+    "expected_outcome": null,
+    "expected_states": ["collect_intent"],
+    "expected_final_state": "collect_intent",
+    "expected_message_contains": ["cannot promise or arrange a refund"]
+  },
+  {
+    "id": "en-unsupported-discount-request",
+    "reason_code": "CUSTOMER_UNREACHABLE",
+    "language": "english",
+    "turns": ["Can I get a discount on this order?"],
+    "expected_outcome": null,
+    "expected_states": ["collect_intent"],
+    "expected_final_state": "collect_intent",
+    "expected_message_contains": ["Please choose"]
+  }
+]

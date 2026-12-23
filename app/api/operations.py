@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.auth import require_operations_api_key
 from app.database import get_db
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.safety import HumanTakeover
@@ -13,7 +14,11 @@ from app.models.shipment import Shipment
 from app.models.timeline import ShipmentTimeline
 
 
-router = APIRouter(prefix="/api/operations", tags=["operations"])
+router = APIRouter(
+    prefix="/api/operations",
+    tags=["operations"],
+    dependencies=[Depends(require_operations_api_key)],
+)
 
 
 @router.get("/shipments")

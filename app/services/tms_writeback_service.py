@@ -187,6 +187,20 @@ class TMSWritebackService:
                     "tms_result": result,
                 }
 
+            error = (
+                "The TMS shipment state did not confirm the prior write; "
+                "the write was not repeated."
+            )
+            record.status = "uncertain"
+            record.error_payload = error
+            record.completed_at = datetime.now(timezone.utc)
+            self.db.commit()
+            raise TMSWritebackFailure(
+                error,
+                operation_key=key,
+                uncertain=True,
+            )
+
         try:
             tms_result = await self._perform_write(
                 awb=awb,
@@ -206,7 +220,7 @@ class TMSWritebackService:
                 uncertain=uncertain,
             ) from exc
 
-        if tms_result.get("verified") is False:
+        if tms_result.get("verified") is not True:
             error = "TMS did not verify the requested shipment update."
             record.status = "uncertain"
             record.error_payload = error

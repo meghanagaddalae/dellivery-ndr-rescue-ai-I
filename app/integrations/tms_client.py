@@ -481,10 +481,7 @@ class TMSClient:
     ) -> dict[str, Any]:
         operation_key = idempotency_key or str(uuid.uuid4())
         try:
-            response = await request_callable(operation_key)
-            payload = self._json_object(response)
-            if payload:
-                return payload
+            await request_callable(operation_key)
         except TMSError as exc:
             if exc.status_code is not None and exc.status_code < 500:
                 raise

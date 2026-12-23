@@ -11,14 +11,26 @@ from sqlalchemy.orm import sessionmaker
 
 import app.api.eval as eval_routes
 import app.main as main_module
+import app.services.conversation_service as conversation_service_module
 import app.services.secret_service as secret_service
 from app.main import app as fastapi_app
-from app.database import Base, init_db, SessionLocal
+from app.database import Base
 from app.models.conversation import Conversation
 from app.models.shipment import Shipment
 from app.models.timeline import IdempotencyRecord
 from app.services.secret_service import decrypt_secret, encrypt_secret
 from app.services.tms_writeback_service import TMSWritebackService
+
+
+@pytest.fixture(autouse=True)
+def approved_test_payment_host(monkeypatch):
+    monkeypatch.setattr(
+        conversation_service_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            payment_link_allowed_hosts=["payments.example.test"]
+        ),
+    )
 
 
 class FakeTMSClient:
@@ -37,17 +49,6 @@ class FakeTMSClient:
 
     async def get_shipment(self, awb: str):
         return {"awb": awb, "status": "ndr"}
-
-
-@pytest.fixture
-def enabled_eval(monkeypatch):
-    init_db()
-    monkeypatch.setattr(
-        eval_routes,
-        "get_settings",
-        lambda: SimpleNamespace(eval_api_enabled=True),
-    )
-    monkeypatch.setattr(eval_routes, "TMSClient", FakeTMSClient)
 
 
 @pytest.fixture
@@ -123,14 +124,8 @@ def test_exact_start_conversation_contract(isolated_eval_db) -> None:
         assert decrypt_secret(conversation.tms_api_key_encrypted) == "sandbox-test-key"
 
 
-def test_exact_message_contract_shape(enabled_eval, monkeypatch) -> None:
-    init_db()
-    with SessionLocal() as session:
-        stale_shipment = session.get(Shipment, "AWB-MESSAGE-1")
-        if stale_shipment is not None:
-            session.delete(stale_shipment)
-            session.commit()
-
+def test_exact_message_contract_shape(isolated_eval_db, monkeypatch) -> None:
+    with isolated_eval_db() as session:
         shipment = Shipment(
             awb="AWB-MESSAGE-1",
             current_status="ndr",
@@ -168,21 +163,81 @@ def test_exact_message_contract_shape(enabled_eval, monkeypatch) -> None:
     assert set(response.json()["messages"][0]) == {"text"}
 
 
-@pytest.mark.asyncio
-async def test_writeback_reuses_completed_idempotency_record() -> None:
-    init_db()
-    with SessionLocal() as session:
-        stale = session.execute(
-            select(IdempotencyRecord).where(
-                IdempotencyRecord.operation_key.like(
-                    "%idempotency-conversation:reattempt_scheduled%"
-                )
+def test_terminal_prepaid_reconciliation_keeps_eval_message_contract(
+    isolated_eval_db,
+    monkeypatch,
+) -> None:
+    conversation_id = "terminal-prepaid-recovery"
+    with isolated_eval_db() as session:
+        session.add(
+            Shipment(
+                awb="AWB-TERMINAL-PREPAID",
+                current_status="prepaid",
+                language="english",
             )
-        ).scalars().all()
-        for record in stale:
-            session.delete(record)
+        )
+        session.add(
+            Conversation(
+                id=conversation_id,
+                awb="AWB-TERMINAL-PREPAID",
+                status="resolved",
+                language="english",
+                reason_code="CUSTOMER_UNREACHABLE",
+                state="closed",
+                state_data='{"payment_mode":"prepaid"}',
+                tms_api_key_encrypted=encrypt_secret("sandbox-test-key"),
+            )
+        )
         session.commit()
 
+    calls = []
+
+    async def fake_reconcile(self, *, conversation_id, tms_api_key, text):
+        calls.append((conversation_id, tms_api_key, text))
+        return [
+            "Use this prepaid payment link: "
+            "https://payments.example.test/recovered. "
+            "Payment is not confirmed yet."
+        ]
+
+    monkeypatch.setattr(
+        eval_routes.ConversationService,
+        "reconcile_terminal_prepaid_link",
+        fake_reconcile,
+    )
+
+    with TestClient(fastapi_app) as client:
+        response = client.post(
+            f"/api/eval/conversations/{conversation_id}/messages",
+            json={"text": "Please send the link"},
+        )
+
+    assert response.status_code == 200
+    assert set(response.json()) == {"messages"}
+    assert response.json()["messages"] == [
+        {
+            "text": (
+                "Use this prepaid payment link: "
+                "https://payments.example.test/recovered. "
+                "Payment is not confirmed yet."
+            )
+        }
+    ]
+    assert calls == [
+        (conversation_id, "sandbox-test-key", "Please send the link")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_writeback_reuses_completed_idempotency_record(
+    isolated_eval_db,
+) -> None:
+    with isolated_eval_db() as session:
+        shipment = Shipment(
+            awb="AWB-IDEMPOTENT",
+            current_status="ndr",
+            language="english",
+        )
         conversation = Conversation(
             id="idempotency-conversation",
             awb="AWB-IDEMPOTENT",
@@ -191,10 +246,16 @@ async def test_writeback_reuses_completed_idempotency_record() -> None:
             reason_code="CUSTOMER_REFUSED",
             state="closed",
         )
+        session.add(shipment)
+        session.add(conversation)
+        session.commit()
 
         class FakeTMS:
             async def schedule_reattempt(self, *args, **kwargs):
-                return {"status": "reattempt_scheduled"}
+                return {
+                    "verified": True,
+                    "state": {"status": "reattempt_scheduled"},
+                }
 
         service = TMSWritebackService(
             session,
@@ -216,3 +277,7 @@ async def test_writeback_reuses_completed_idempotency_record() -> None:
 
         assert first["deduplicated"] is False
         assert second["deduplicated"] is True
+        record = session.execute(
+            select(IdempotencyRecord)
+        ).scalar_one()
+        assert record.status == "completed"

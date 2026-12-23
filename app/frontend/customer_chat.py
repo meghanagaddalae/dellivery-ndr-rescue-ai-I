@@ -3,6 +3,8 @@
 import httpx
 import streamlit as st
 
+from app.frontend.backend_url import validate_backend_url
+
 
 st.set_page_config(
     page_title="Delivery Recovery",
@@ -33,8 +35,9 @@ if st.sidebar.button("Start recovery conversation"):
         st.sidebar.error("AWB and TMS API key are required.")
     else:
         try:
+            secure_backend_url = validate_backend_url(backend_url)
             response = httpx.post(
-                f"{backend_url.rstrip('/')}/api/eval/conversations",
+                f"{secure_backend_url}/api/eval/conversations",
                 json={"awb": awb, "tms_api_key": tms_api_key},
                 timeout=20,
             )
@@ -46,11 +49,11 @@ if st.sidebar.button("Start recovery conversation"):
                     for message in payload["messages"]
                 ]
             else:
-                st.sidebar.error(
-                    f"Could not start conversation: {response.text}"
-                )
-        except httpx.HTTPError as exc:
-            st.sidebar.error(f"Backend unavailable: {exc}")
+                st.sidebar.error("Could not start the recovery conversation.")
+        except (httpx.HTTPError, ValueError):
+            st.sidebar.error(
+                "Backend unavailable or the backend URL is not secure."
+            )
 
 for message in st.session_state["chat_messages"]:
     st.chat_message(
@@ -63,6 +66,15 @@ if customer_text:
     if not conversation_id:
         st.warning("Start a recovery conversation first.")
     else:
+        try:
+            secure_backend_url = validate_backend_url(backend_url)
+        except ValueError:
+            st.session_state["chat_messages"].append({
+                "role": "agent",
+                "text": "The backend URL is not secure.",
+            })
+            st.rerun()
+
         st.session_state["chat_messages"].append({
             "role": "customer",
             "text": customer_text,
@@ -70,7 +82,7 @@ if customer_text:
         try:
             response = httpx.post(
                 (
-                    f"{backend_url.rstrip('/')}/api/eval/conversations/"
+                    f"{secure_backend_url}/api/eval/conversations/"
                     f"{conversation_id}/messages"
                 ),
                 json={"text": customer_text},

@@ -135,6 +135,28 @@ async def continue_evaluation_conversation(
             return {"messages": [{"text": "This conversation is closed."}]}
 
         if conversation.status in {"resolved", "closed", "opted_out"}:
+            if conversation.status in {"resolved", "closed"}:
+                from app.services.secret_service import decrypt_secret
+
+                tms_api_key = (
+                    decrypt_secret(conversation.tms_api_key_encrypted)
+                    if conversation.tms_api_key_encrypted
+                    else None
+                )
+                if tms_api_key:
+                    recovered_messages = (
+                        await service.reconcile_terminal_prepaid_link(
+                            conversation_id=conversation_id,
+                            tms_api_key=tms_api_key,
+                            text=request.text,
+                        )
+                    )
+                    if recovered_messages is not None:
+                        return {
+                            "messages": [
+                                {"text": text} for text in recovered_messages
+                            ]
+                        }
             return {"messages": [{"text": "This conversation is closed."}]}
 
         from app.models.shipment import Shipment

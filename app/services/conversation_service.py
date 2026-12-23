@@ -7,17 +7,19 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.agent.orchestrator import ConversationOrchestrator
 from app.agent.safety import detect_language, detect_stop, mask_pii
+from app.config import get_settings
 from app.integrations.tms_client import TMSClient, TMSError
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.outcome import StructuredOutcome
 from app.models.safety import CustomerOptOut
 from app.models.shipment import Shipment
+from app.models.timeline import IdempotencyRecord
 from app.services.tms_writeback_service import (
     TMSWritebackFailure,
     TMSWritebackService,
@@ -133,6 +135,14 @@ class ConversationService:
             raise LookupError("Conversation not found")
 
         if conversation.status in {"closed", "resolved", "opted_out"}:
+            if conversation.status in {"closed", "resolved"}:
+                recovered_messages = await self.reconcile_terminal_prepaid_link(
+                    conversation_id=conversation_id,
+                    tms_api_key=tms_api_key,
+                    text=text,
+                )
+                if recovered_messages is not None:
+                    return recovered_messages
             return ["This conversation is closed."]
 
         if conversation.tms_api_key_encrypted:
@@ -163,9 +173,27 @@ class ConversationService:
             )
 
         if conversation.state == "payment_pending" and not stop_requested:
-            message = self._payment_pending_reminder(
-                conversation.language,
-                context.get("payment_url"),
+            if context.get("payment_link_recovered") is True:
+                message = self._payment_status_reminder(conversation.language)
+            else:
+                message = self._payment_pending_reminder(
+                    conversation.language,
+                    context.get("payment_url"),
+                )
+            self._add_agent_messages(conversation.id, [message])
+            self.db.commit()
+            return [message]
+
+        if conversation.state == "payment_link_pending" and not stop_requested:
+            self.db.commit()
+            messages = await self._reconcile_prepaid_payment_link(
+                conversation,
+                tms_api_key,
+            )
+            if messages is not None:
+                return messages
+            message = self._payment_link_unavailable_message(
+                conversation.language
             )
             self._add_agent_messages(conversation.id, [message])
             self.db.commit()
@@ -423,6 +451,174 @@ class ConversationService:
             return []
         return success_messages
 
+    async def reconcile_terminal_prepaid_link(
+        self,
+        *,
+        conversation_id: str,
+        tms_api_key: str,
+        text: str = "",
+    ) -> list[str] | None:
+        """Recover a missing prepaid link for a completed terminal operation."""
+
+        conversation = self.db.get(Conversation, conversation_id)
+        if (
+            conversation is None
+            or conversation.status not in {"closed", "resolved"}
+            or conversation.state != "closed"
+            or detect_stop(text)
+        ):
+            return None
+        return await self._reconcile_prepaid_payment_link(
+            conversation,
+            tms_api_key,
+        )
+
+    async def _reconcile_prepaid_payment_link(
+        self,
+        conversation: Conversation,
+        tms_api_key: str,
+    ) -> list[str] | None:
+        if conversation.human_takeover:
+            return None
+        if self.db.get(CustomerOptOut, conversation.awb) is not None:
+            return None
+
+        existing_records = self.db.execute(
+            select(IdempotencyRecord).where(
+                IdempotencyRecord.scope == "eval-tms-write",
+                IdempotencyRecord.awb == conversation.awb,
+                IdempotencyRecord.action_type == "switch_prepaid",
+                IdempotencyRecord.status == "completed",
+            )
+        ).scalars()
+        operation_prefix = f"{conversation.id}:switch_prepaid:"
+        matching_record = None
+        outcome_data = None
+        for existing_record in existing_records:
+            if not existing_record.operation_key.startswith(operation_prefix):
+                continue
+            try:
+                request_payload = json.loads(
+                    existing_record.request_payload or "{}"
+                )
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(request_payload, dict):
+                continue
+            requested_data = request_payload.get("outcome_data")
+            if (
+                request_payload.get("outcome_type") == "switch_prepaid"
+                and isinstance(requested_data, dict)
+                and requested_data.get("payment_mode") == "prepaid"
+            ):
+                matching_record = existing_record
+                outcome_data = requested_data
+                break
+
+        if matching_record is None or outcome_data is None:
+            return None
+
+        previous_status = conversation.status
+        previous_state = conversation.state
+        previous_state_data = conversation.state_data
+        self.db.commit()
+
+        current_shipment = await TMSClient(tms_api_key).get_shipment(
+            conversation.awb
+        )
+
+        if not self._is_prepaid_pending_shipment(current_shipment):
+            return None
+
+        payment_url = self._extract_payment_url(current_shipment)
+        context = self._load_state_data(conversation)
+        context["payment_status"] = "pending"
+        context["payment_link_recovered"] = payment_url is not None
+        if payment_url is not None:
+            context["payment_url"] = payment_url
+            context.pop("payment_link_unavailable_notice_sent", None)
+            replies = []
+            next_state = "payment_pending"
+        else:
+            context.pop("payment_url", None)
+            replies = (
+                []
+                if context.get("payment_link_unavailable_notice_sent") is True
+                else [
+                    self._payment_link_unavailable_message(
+                        conversation.language
+                    )
+                ]
+            )
+            context["payment_link_unavailable_notice_sent"] = True
+            next_state = "payment_link_pending"
+
+        next_state_data = json.dumps(context, sort_keys=True, default=str)
+        statement = update(Conversation).where(
+            Conversation.id == conversation.id,
+            Conversation.status == previous_status,
+            Conversation.state == previous_state,
+        )
+        if previous_state_data is None:
+            statement = statement.where(Conversation.state_data.is_(None))
+        else:
+            statement = statement.where(
+                Conversation.state_data == previous_state_data
+            )
+        result = self.db.execute(
+            statement.values(
+                status="pending",
+                state=next_state,
+                state_data=next_state_data,
+                resolved_at=None,
+            ).execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            self.db.rollback()
+            return []
+
+        conversation.status = "pending"
+        conversation.state = next_state
+        conversation.state_data = next_state_data
+        conversation.resolved_at = None
+        self._update_shipment_status(conversation.awb, "switch_prepaid")
+        self._save_structured_outcome(
+            conversation,
+            "switch_prepaid",
+            outcome_data,
+        )
+        if payment_url is not None:
+            existing_agent_messages = self.db.execute(
+                select(ConversationMessage.text).where(
+                    ConversationMessage.conversation_id == conversation.id,
+                    ConversationMessage.sender == "agent",
+                )
+            ).scalars()
+            if not any(
+                payment_url in message for message in existing_agent_messages
+            ):
+                replies = [
+                    self._payment_link_message(
+                        conversation.language,
+                        payment_url,
+                    )
+                ]
+        self._add_agent_messages(conversation.id, replies)
+        try:
+            self.db.commit()
+        except SQLAlchemyError:
+            self.db.rollback()
+            raise
+        return replies
+
+    @staticmethod
+    def _is_prepaid_pending_shipment(shipment: Any) -> bool:
+        return isinstance(shipment, dict) and any(
+            str(shipment.get(field, "")).strip().casefold()
+            == "prepaid_pending"
+            for field in ("payment_mode", "payment")
+        )
+
     @staticmethod
     def _pincode_validation_status(
         response: Any,
@@ -596,7 +792,23 @@ class ConversationService:
         return success_messages
 
     @staticmethod
-    def _extract_payment_url(tms_result: Any) -> str | None:
+    def _extract_payment_url(
+        tms_result: Any,
+        allowed_hosts: list[str] | None = None,
+    ) -> str | None:
+        configured_hosts = (
+            get_settings().payment_link_allowed_hosts
+            if allowed_hosts is None
+            else allowed_hosts
+        )
+        approved_hosts = {
+            host.strip().casefold()
+            for host in configured_hosts
+            if host.strip()
+        }
+        if not approved_hosts:
+            return None
+
         urls: list[str] = []
 
         def visit(value: Any) -> None:
@@ -614,12 +826,20 @@ class ConversationService:
                 if event_name == "PAYMENT_LINK_SENT" and isinstance(detail, str):
                     for match in re.findall(r"https?://[^\s<>\"']+", detail):
                         candidate = match.rstrip(".,;:!?)]}")
-                        parsed = urlsplit(candidate)
+                        try:
+                            parsed = urlsplit(candidate)
+                            port = parsed.port
+                        except ValueError:
+                            continue
+                        hostname = parsed.hostname
                         if (
-                            parsed.scheme.lower() in {"http", "https"}
-                            and parsed.hostname
+                            parsed.scheme.casefold() == "https"
+                            and hostname
+                            and hostname.casefold() in approved_hosts
+                            and not hostname.endswith(".")
                             and not parsed.username
                             and not parsed.password
+                            and port in {None, 443}
                         ):
                             urls.append(candidate)
                 for child in value.values():
@@ -666,6 +886,24 @@ class ConversationService:
             if verified_url is not None:
                 return cls._payment_link_message(language, verified_url)
         return cls._payment_link_unavailable_message(language)
+
+    @staticmethod
+    def _payment_status_reminder(language: str) -> str:
+        return {
+            "hindi": (
+                "Aapka payment abhi pending hai. Payment ki pushti abhi nahi "
+                "hui hai."
+            ),
+            "hinglish": (
+                "Aapka payment abhi pending hai; payment confirm nahi hua hai."
+            ),
+            "tamil": (
+                "உங்கள் கட்டணம் நிலுவையில் உள்ளது; அது இன்னும் உறுதிப்படுத்தப்படவில்லை."
+            ),
+        }.get(
+            language,
+            "Your payment is still pending; it has not been confirmed yet.",
+        )
 
     @staticmethod
     def _payment_link_unavailable_message(language: str) -> str:
