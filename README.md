@@ -180,3 +180,22 @@ not evidence of production or real-world performance.
   request-timeout protection, so it is not safe to substitute into
   customer-facing replies without a stricter response design.
 - Deterministic state-machine rules control permitted actions and TMS write-backs.
+
+## Feature Status
+
+| Feature | Status |
+|---|---|
+| FastAPI evaluation endpoints | Implemented |
+| TMS sandbox integration | Implemented and tested |
+| Retry, rate limiting and pagination | Implemented |
+| Idempotent TMS write-back with read-back verification | Implemented; demonstrated reattempt flow tested |
+| English, Hindi, Hinglish and Tamil conversation flows | Implemented |
+| PII masking and STOP handling | Implemented |
+| Human takeover and agent resume | Implemented |
+| Streamlit customer chat | Deployed |
+| Streamlit operations dashboard | Deployed |
+| PostgreSQL production persistence | Configured |
+| Gemini-generated customer replies | Not active |
+| External WhatsApp/SMS delivery | Not integrated |
+| External reminder delivery | Not integrated |
+| Physical delivery confirmation | Not verified by this application |
